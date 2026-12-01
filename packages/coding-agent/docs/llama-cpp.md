@@ -70,6 +70,8 @@ Start Pi and configure the provider:
 
 Enter the router URL and optional API key. The default URL is `http://127.0.0.1:9931`.
 
+A router at the default URL is found without `/login`. A stored login or `LLAMA_BASE_URL` wins while its router answers.
+
 Use `/model` to select a model for the current session. If you disabled automatic loading, load it with `/llama` first.
 
 Environment variables can configure the same values without `/login`:

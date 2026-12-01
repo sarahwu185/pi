@@ -2,13 +2,13 @@ import { once } from "node:events";
 import { createServer, type RequestListener, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { AuthContext, AuthPrompt, ModelsPublication, ModelsStoreEntry } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEventBus } from "../src/core/event-bus.ts";
 import { createExtensionRuntime, loadExtensionFromFactory } from "../src/core/extensions/loader.ts";
 import { LlamaClient, type LlamaProgress, normalizeLlamaServerUrl } from "../src/extensions/llama/client.ts";
 import { findHuggingFaceToken, HuggingFaceClient } from "../src/extensions/llama/huggingface.ts";
 import llamaExtension from "../src/extensions/llama/index.ts";
-import { createLlamaProvider, LLAMA_PROVIDER_ID } from "../src/extensions/llama/provider.ts";
+import { createLlamaProvider, DEFAULT_LLAMA_SERVER_URL, LLAMA_PROVIDER_ID } from "../src/extensions/llama/provider.ts";
 
 const servers: Server[] = [];
 
@@ -27,6 +27,7 @@ function json(response: ServerResponse, value: unknown): void {
 }
 
 afterEach(async () => {
+	vi.unstubAllGlobals();
 	await Promise.all(
 		servers.splice(0).map(
 			(server) =>
@@ -686,6 +687,13 @@ describe("llama.cpp extension", () => {
 	});
 
 	it("stays dormant until configured and stores URL plus optional key", async () => {
+		// A router may really run at the default address.
+		const realFetch = globalThis.fetch;
+		vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+			String(input).startsWith(DEFAULT_LLAMA_SERVER_URL)
+				? Promise.reject(new TypeError("fetch failed"))
+				: realFetch(input, init),
+		);
 		const { provider } = createLlamaProvider();
 		const auth = provider.auth.apiKey!;
 		const emptyContext: AuthContext = {
