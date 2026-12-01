@@ -29,7 +29,12 @@ export function canonicalizePath(path: string): string {
 	try {
 		return realpathSync(path);
 	} catch {
-		return path;
+		// The JavaScript walk fails in `pi sandbox`, where lstat on the drive root is denied.
+		try {
+			return realpathSync.native(path);
+		} catch {
+			return path;
+		}
 	}
 }
 

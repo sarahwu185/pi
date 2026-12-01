@@ -10,7 +10,7 @@ import lockfile from "proper-lockfile";
 import { setTimeout as sleep } from "timers/promises";
 import { getAgentDir } from "../config.ts";
 import { raceWithAbortSignal } from "../utils/abort.ts";
-import { getFileRevision, normalizePath } from "../utils/paths.ts";
+import { canonicalizePath, getFileRevision, normalizePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import { clearConfigValueCacheEntry, isCommandConfigValue, resolveConfigValue } from "./resolve-config-value.ts";
 
@@ -84,7 +84,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		for (let attempt = 1; ; attempt++) {
 			try {
 				// Lock the resolved file so symlinked aliases of auth.json share one lock (#11655).
-				return lockfile.lockSync(path);
+				return lockfile.lockSync(canonicalizePath(path), { realpath: false });
 			} catch (error) {
 				if (!getRetryableLockErrorCode(error) || attempt === maxAttempts) throw error;
 				const start = Date.now();
@@ -129,7 +129,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			let release: (() => Promise<void>) | undefined;
 			try {
 				// Lock the resolved file so symlinked aliases of auth.json share one lock (#11655).
-				release = await lockfile.lock(this.authPath, {
+				release = await lockfile.lock(canonicalizePath(this.authPath), {
+					realpath: false,
 					retries: 0,
 					stale: staleMs,
 					onCompromised,

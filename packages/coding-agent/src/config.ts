@@ -267,7 +267,11 @@ function normalizeExistingPathForComparison(path: string, resolveSymlinks: boole
 		try {
 			normalizedPath = realpathSync(resolvedPath);
 		} catch {
-			return undefined;
+			try {
+				normalizedPath = realpathSync.native(resolvedPath);
+			} catch {
+				return undefined;
+			}
 		}
 	}
 	if (process.platform === "win32") {

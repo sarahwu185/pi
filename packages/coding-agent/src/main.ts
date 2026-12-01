@@ -74,6 +74,8 @@ import { InteractiveMode, runPrintMode, runRpcMode } from "./modes/index.ts";
 import { initTheme, setThemeJsonValidator, stopThemeWatcher } from "./modes/interactive/theme/theme.ts";
 import { validateThemeJson } from "./modes/interactive/theme/theme-schema.ts";
 import { cleanupManagedInstall, handleConfigCommand, handlePackageCommand } from "./package-manager-cli.ts";
+import { runSandboxCommand } from "./sandbox/sandbox-command.ts";
+import { enterSandbox } from "./sandbox/sandbox-entry.ts";
 import { isLocalPath, normalizePath, resolvePath } from "./utils/paths.ts";
 import { cleanupWindowsSelfUpdateQuarantine } from "./utils/windows-self-update.ts";
 
@@ -604,6 +606,10 @@ export interface MainOptions {
 }
 
 export async function main(cliArgs: string[], options?: MainOptions) {
+	// Inside a `pi sandbox` sandbox: set up the environment and terminal, then run as asked.
+	if (cliArgs[0] === "sandbox" && cliArgs[1] === "enter" && cliArgs[2]) {
+		return main(await enterSandbox(cliArgs[2]), options);
+	}
 	resetTimings();
 	// First, before anything reads the agent dir, and before subcommands are recognized so the flag works with them.
 	// Modules have already loaded at this point: a value they cached from getAgentDir() at load ignores the flag.
@@ -672,6 +678,11 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	if (args[0] === "mcp") {
 		const { runMcpCommand } = await loadMcpCommand();
 		process.exitCode = await runMcpCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "sandbox") {
+		process.exitCode = await runSandboxCommand(args.slice(1), cwd);
 		return;
 	}
 
