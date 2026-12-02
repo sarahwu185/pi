@@ -33,6 +33,7 @@ function routeDefaultRouter(target: string | undefined): void {
 
 afterEach(async () => {
 	vi.unstubAllGlobals();
+	vi.unstubAllEnvs();
 	await Promise.all(
 		servers.splice(0).map(
 			(server) =>
@@ -108,52 +109,42 @@ describe("router at the default address", () => {
 		return `http://127.0.0.1:${port}`;
 	}
 
-	it("replaces a stored login whose router on this machine has stopped", async () => {
+	it("keeps a stored login whose router has stopped, though the default router answers", async () => {
 		await routerAnswering();
-		const dead = await deadAddress();
-		const credential = { type: "api_key" as const, key: "old-key", env: { LLAMA_BASE_URL: dead } };
-		const auth = createLlamaProvider().provider.auth.apiKey!;
-		expect(await auth.check?.({ ctx: emptyContext, credential, signal })).toEqual({
-			type: "api_key",
-			source: "local router",
-		});
-		// The old router's key is not sent to the default router.
-		expect(await auth.resolve({ ctx: emptyContext, credential, signal })).toEqual({
-			auth: { apiKey: "local", baseUrl: `${DEFAULT_LLAMA_SERVER_URL}/v1` },
-			env: { LLAMA_BASE_URL: DEFAULT_LLAMA_SERVER_URL },
-			source: "local router",
-		});
-	});
-
-	it("keeps a stored login whose router on this machine answers", async () => {
-		await routerAnswering();
-		const { url } = await listen((_request, response) => json(response, { data: [] }));
-		const credential = { type: "api_key" as const, key: "k", env: { LLAMA_BASE_URL: url } };
-		const auth = createLlamaProvider().provider.auth.apiKey!;
-		expect(await auth.resolve({ ctx: emptyContext, credential, signal })).toMatchObject({
-			auth: { apiKey: "k", baseUrl: `${url}/v1` },
-			source: "stored credential",
-		});
-	});
-
-	it("keeps a stored login when no router answers at all", async () => {
-		routeDefaultRouter(undefined);
 		const dead = await deadAddress();
 		const credential = { type: "api_key" as const, key: "k", env: { LLAMA_BASE_URL: dead } };
 		const auth = createLlamaProvider().provider.auth.apiKey!;
-		expect(await auth.check?.({ ctx: emptyContext, credential, signal })).toEqual({
-			type: "api_key",
+		expect(await auth.resolve({ ctx: emptyContext, credential, signal })).toEqual({
+			auth: { apiKey: "k", baseUrl: `${dead}/v1` },
+			env: { LLAMA_BASE_URL: dead },
 			source: "stored credential",
 		});
 	});
 
-	// Regression: a stale login's stopped router made the refresh throw ECONNREFUSED.
-	it("refreshes from the default router when the stored login's router has stopped", async () => {
+	it("names the stopped router and the way out when a refresh cannot reach it", async () => {
 		await routerAnswering();
 		const dead = await deadAddress();
+		const refresh = createLlamaProvider().provider.refreshModels?.({
+			credential: { type: "api_key", key: "k", env: { LLAMA_BASE_URL: dead } },
+			stored: undefined,
+			publish: async () => true,
+			allowNetwork: true,
+			signal,
+		});
+		const error = await refresh?.then(
+			() => undefined,
+			(reason: unknown) => reason,
+		);
+		expect(String(error)).toContain(`Could not reach llama.cpp server at ${dead}`);
+		expect(String(error)).toContain("Start that router, or run /logout llama.cpp");
+	});
+
+	it("does not refresh from the default router while LLAMA_BASE_URL is set", async () => {
+		await routerAnswering();
+		vi.stubEnv("LLAMA_BASE_URL", "http://10.0.0.6:9931");
 		const controller = createLlamaProvider();
 		await controller.provider.refreshModels?.({
-			credential: { type: "api_key", key: "old-key", env: { LLAMA_BASE_URL: dead } },
+			credential: undefined,
 			stored: undefined,
 			publish: async (publication) => {
 				publication.update?.();
@@ -162,7 +153,7 @@ describe("router at the default address", () => {
 			allowNetwork: true,
 			signal,
 		});
-		expect(controller.provider.getModels().map((model) => model.id)).toEqual(["qwen"]);
+		expect(controller.provider.getModels()).toEqual([]);
 	});
 
 	it("lists its models on a refresh without any stored credential", async () => {

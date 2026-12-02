@@ -38,12 +38,12 @@ interface ServerLocation {
 	source: ServerSource;
 }
 
-/** Whether a llama.cpp router answers at an address. */
-type RouterProbe = (url: string, apiKey?: string) => Promise<boolean>;
+/** Whether a llama.cpp router answers at the default address. */
+type DefaultRouterProbe = () => Promise<boolean>;
 
-async function routerAnswers(url: string, apiKey?: string): Promise<boolean> {
+async function defaultRouterAnswers(): Promise<boolean> {
 	try {
-		await new LlamaClient(url, apiKey).list({ signal: AbortSignal.timeout(ROUTER_PROBE_TIMEOUT_MS) });
+		await new LlamaClient(DEFAULT_LLAMA_SERVER_URL).list({ signal: AbortSignal.timeout(ROUTER_PROBE_TIMEOUT_MS) });
 		return true;
 	} catch {
 		// No router answers.
@@ -52,42 +52,31 @@ async function routerAnswers(url: string, apiKey?: string): Promise<boolean> {
 }
 
 /** Caches the probe briefly: auth resolves on every request. */
-function cacheProbe(probe: RouterProbe): RouterProbe {
-	const cached = new Map<string, { at: number; answers: boolean }>();
-	return async (url, apiKey) => {
-		const hit = cached.get(url);
-		if (hit && Date.now() - hit.at < ROUTER_PROBE_TTL_MS) return hit.answers;
-		const answers = await probe(url, apiKey);
-		cached.set(url, { at: Date.now(), answers });
+function cacheProbe(probe: DefaultRouterProbe): DefaultRouterProbe {
+	let cached: { at: number; answers: boolean } | undefined;
+	return async () => {
+		if (cached && Date.now() - cached.at < ROUTER_PROBE_TTL_MS) return cached.answers;
+		const answers = await probe();
+		cached = { at: Date.now(), answers };
 		return answers;
 	};
 }
 
-function isLoopback(url: string): boolean {
-	const host = new URL(url).hostname;
-	return host === "localhost" || host === "[::1]" || host.startsWith("127.");
-}
-
 /**
- * A configured router wins while it answers, and always when remote (never probed). A stopped local one gives way to a
- * router at the default address. With nothing configured, the default router is used.
+ * A configured router is always used, otherwise if nothing is configured try the default if it answers
  */
 async function chooseLocation(
 	configured: ServerLocation | undefined,
-	apiKey: string | undefined,
-	answers: RouterProbe,
+	answers: DefaultRouterProbe,
 ): Promise<ServerLocation | undefined> {
-	if (configured && (!isLoopback(configured.url) || (await answers(configured.url, apiKey)))) return configured;
-	if (configured?.url !== DEFAULT_LLAMA_SERVER_URL && (await answers(DEFAULT_LLAMA_SERVER_URL))) {
-		return { url: DEFAULT_LLAMA_SERVER_URL, source: "local router" };
-	}
-	return configured;
+	if (configured) return configured;
+	return (await answers()) ? { url: DEFAULT_LLAMA_SERVER_URL, source: "local router" } : undefined;
 }
 
 async function resolveServerLocation(
 	ctx: AuthContext,
 	credential: ApiKeyCredential | undefined,
-	answers: RouterProbe,
+	answers: DefaultRouterProbe,
 ): Promise<ServerLocation | undefined> {
 	const stored = credentialServerUrl(credential);
 	const environment = (await ctx.env("LLAMA_BASE_URL"))?.trim();
@@ -96,7 +85,7 @@ async function resolveServerLocation(
 		: environment
 			? { url: normalizeLlamaServerUrl(environment), source: "LLAMA_BASE_URL" }
 			: undefined;
-	return chooseLocation(configured, credential?.key ?? (await ctx.env("LLAMA_API_KEY")), answers);
+	return chooseLocation(configured, answers);
 }
 
 function modelIsSelectable(model: LlamaModelInfo, routerAutoload: boolean): boolean {
@@ -233,7 +222,7 @@ export function createLlamaProvider(): LlamaProviderController {
 	let classifiers: readonly ClassifierModel<LlamaClassifierApi>[] = [];
 	const fallbackClassifier = llamaCppClassifyApi();
 	const decisionClassifier = typesafeSystemOneApi();
-	const answers = cacheProbe(routerAnswers);
+	const answers = cacheProbe(defaultRouterAnswers);
 
 	const setCatalog = (
 		catalog: readonly LlamaModelInfo[],
@@ -281,7 +270,6 @@ export function createLlamaProvider(): LlamaProviderController {
 				resolve: async ({ ctx, credential }): Promise<AuthResult | undefined> => {
 					const location = await resolveServerLocation(ctx, credential, answers);
 					if (!location) return undefined;
-					// Don't send a configured router's key to the default router.
 					const apiKey =
 						location.source === "local router"
 							? "local"
@@ -323,15 +311,24 @@ export function createLlamaProvider(): LlamaProviderController {
 			if (!context.allowNetwork || context.signal.aborted) return;
 			const credential = context.credential?.type === "api_key" ? context.credential : undefined;
 			const storedUrl = credentialServerUrl(credential);
+			if (!storedUrl && process.env.LLAMA_BASE_URL?.trim()) return;
 			const location = await chooseLocation(
 				storedUrl ? { url: storedUrl, source: "stored credential" } : undefined,
-				credential?.key,
 				answers,
 			);
 			if (!location) return;
 			const serverUrl = location.url;
 			const client = new LlamaClient(serverUrl, location.source === "local router" ? undefined : credential?.key);
-			const catalog = await client.list({ signal: context.signal });
+			const catalog = await client.list({ signal: context.signal }).catch((error: unknown) => {
+				if (context.signal.aborted || location.source !== "stored credential") throw error;
+				const message = error instanceof Error ? error.message : String(error);
+				throw new Error(
+					`${message}. Start that router, or run /logout ${LLAMA_PROVIDER_ID} to use one at ${DEFAULT_LLAMA_SERVER_URL}.`,
+					{
+						cause: error,
+					},
+				);
+			});
 			if (context.signal.aborted) return;
 			const routerAutoload = await routerAutoloadEnabled(client, catalog, context.signal);
 			if (context.signal.aborted) return;

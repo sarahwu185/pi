@@ -17,7 +17,7 @@
 ### Changed
 
 - `/model` now lists unloaded llama.cpp models from the Hugging Face cache and `--models-dir`, not only presets, when the router autoloads models; the router loads the selected model on the first request ([#12730](https://github.com/earendil-works/pi/pull/12730) by [@julien-c](https://github.com/julien-c))
-- The llama.cpp provider uses a router answering at `http://127.0.0.1:9931` without `/login llama.cpp`. A stored login or `LLAMA_BASE_URL` still wins while its router answers. See [Configure Pi](docs/llama-cpp.md#configure-pi)
+- The llama.cpp provider uses a router answering at `http://127.0.0.1:9931` without `/login llama.cpp` when no login or `LLAMA_BASE_URL` is configured. A configured router is always used. See [Configure Pi](docs/llama-cpp.md#configure-pi)
 
 ### Fixed
 
