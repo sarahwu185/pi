@@ -127,7 +127,11 @@ function isLlamaClassifierModel(model: AnyModel): model is ClassifierModel<Llama
 	);
 }
 
-function toPiModel(
+/**
+ * A router model as a Pi chat model: its context window, and thinking support from the chat template in `props`
+ * (`GET /props?model=<id>`, only for loaded models). Extensions that list a router's models use it too.
+ */
+export function toPiModel(
 	model: LlamaModelInfo,
 	serverUrl: string,
 	props?: LlamaServerProps,
